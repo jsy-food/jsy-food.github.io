@@ -1,0 +1,57 @@
+name: Scrape food.je and deploy
+
+on:
+  # Every 10 minutes: refreshes open/closed, and does a full menu scrape when the last one is ~6 h old.
+  # GitHub runs scheduled jobs on a best-effort basis, so expect some delay at busy times.
+  schedule:
+    - cron: "*/10 * * * *"
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "auto = full scrape if due, else open/closed only"
+        type: choice
+        options: [auto, full, status]
+        default: auto
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# One run at a time, and never cancel a full scrape halfway through.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - id: pages
+        uses: actions/configure-pages@v5
+      # The previous data is read back from the live site, so nothing is committed to the repo.
+      - run: npm run build -- ${{ inputs.mode || 'auto' }}
+        env:
+          PREV_DATA_URL: ${{ steps.pages.outputs.base_url }}/data.json
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
